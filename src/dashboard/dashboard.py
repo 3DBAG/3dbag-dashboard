@@ -106,6 +106,23 @@ def tile_issues(label: str, ids: pd.Series) -> html.Details:
     )
 
 
+def flag_table(frame: pd.DataFrame, labels: dict, heading: str, positive: str):
+    rows = []
+    for column, label in labels.items():
+        if column in frame:
+            values = frame[column].dropna()
+            count = int(values.eq(True).sum())
+            rows.append(
+                [
+                    label,
+                    f"{len(values):,}",
+                    f"{count:,}",
+                    percentage(count, len(values)),
+                ]
+            )
+    return table([heading, "Reported", positive, "Share"], rows) if rows else None
+
+
 def outputs(validation: pd.DataFrame, index: pd.DataFrame | None) -> list:
     rows, issues = [], []
     ids = validation["tile_id"]
@@ -114,13 +131,24 @@ def outputs(validation: pd.DataFrame, index: pd.DataFrame | None) -> list:
             continue
         total = int(validation[f"{key}_nr_building"].sum())
         parts = int(validation[f"{key}_nr_buildingpart"].sum())
-        rows.append([name, f"{total:,}", f"{parts:,}"])
+        indexed = "—"
         if index is not None:
             available = f"has_{'cityjson' if key == 'cj' else key}"
             if available in index:
+                indexed = f"{index[available].eq(True).sum():,}"
                 missing = index.loc[index[available].eq(False), "tile_id"]
                 if not missing.empty:
                     issues.append(tile_issues(f"{name} absent from export", missing))
+        status = validation.get(f"{key}_status")
+        summary = (
+            " · ".join(
+                f"{label} ({count:,})"
+                for label, count in status.fillna("Unknown").value_counts().items()
+            )
+            if status is not None
+            else "—"
+        )
+        rows.append([name, indexed, summary, f"{total:,}", f"{parts:,}"])
         for suffix, label in [
             ("status", "invalid status"),
             ("zip_ok", "invalid archive"),
@@ -151,9 +179,18 @@ def outputs(validation: pd.DataFrame, index: pd.DataFrame | None) -> list:
     return [
         html.H2("Output formats", id="outputs"),
         html.P(
-            "Counts cover validated tiles only. Expand a check to see affected tile IDs."
+            "Indexed availability covers the full export index. Status and building counts cover validated tiles only. Expand a check to see affected tile IDs."
         ),
-        table(["Format", "Buildings", "Building parts"], rows),
+        table(
+            [
+                "Format",
+                "Available tiles",
+                "Validation status",
+                "Buildings",
+                "Building parts",
+            ],
+            rows,
+        ),
         *issues,
     ]
 
@@ -174,9 +211,31 @@ def lineage_tables(lineage: dict) -> list:
                 html.Code((item.get("version") or "—").strip(",")),
             ]
         )
+    sources = []
+    for item in lineage.get("source", []):
+        source = item["source"]
+        date = source.get("date")
+        website = source.get("website") or ""
+        licence = source.get("licence") or ""
+        sources.append(
+            [
+                html.A(source["name"], href=website)
+                if website.startswith(("https://", "http://"))
+                else source["name"],
+                source.get("author"),
+                source.get("description"),
+                "–".join(map(str, date)) if isinstance(date, list) else date or "—",
+                source.get("dateType"),
+                html.A("Licence", href=licence)
+                if licence.startswith(("https://", "http://"))
+                else "—",
+            ]
+        )
     steps = lineage["processStep"]
     labels = {
         "name": "Process",
+        "description": "Description",
+        "tileCount": "Tiles",
         "featureCount": "Features",
         "partitionCount": "Partitions",
         "dataVersion": "Data version",
@@ -194,6 +253,12 @@ def lineage_tables(lineage: dict) -> list:
                 for step in steps
             ],
         ),
+        html.H3("Data sources") if sources else None,
+        table(
+            ["Source", "Author", "Description", "Date", "Date type", "Terms"], sources
+        )
+        if sources
+        else None,
         html.H3("Software versions"),
         table(["Software", "Description", "Version"], software),
     ]
@@ -201,7 +266,19 @@ def lineage_tables(lineage: dict) -> list:
 
 def layout(directory: Path) -> html.Main:
     metadata = read_metadata(directory)
-    edition = metadata["identificationInfo"]["citation"]["edition"]
+    info = metadata["identificationInfo"]
+    citation = info["citation"]
+    edition = citation["edition"]
+    contact = info.get("pointOfContact", {}).get("contactInfo", {})
+    references = [
+        item["referenceSystemIdentifier"]
+        for item in metadata.get("referenceSystemInfo", [])
+    ]
+    terms = [
+        item
+        for constraint in info.get("resourceConstraints", [])
+        for item in constraint.get("otherConstraints", [])
+    ]
     frame = buildings(read_table(directory, "reconstructed_features"))
     validation = read_table(directory, "validate_compressed_files")
     index = (
@@ -227,6 +304,11 @@ def layout(directory: Path) -> html.Main:
         ("Validated tiles", coverage),
     ]
     errors = attribute_errors(validation)
+    invalid_2d = (
+        validation["gpkg_nr_invalid_2d_geom"].sum()
+        if "gpkg_nr_invalid_2d_geom" in validation
+        else 0
+    )
     status = []
     if "reconstruction_status" in frame:
         status = [
@@ -266,6 +348,35 @@ def layout(directory: Path) -> html.Main:
                     ),
                 ]
             ),
+            html.Details(
+                [
+                    html.Summary("Release information"),
+                    html.P(info.get("abstract")),
+                    table(
+                        ["Property", "Value"],
+                        [
+                            [key, value]
+                            for key, value in [
+                                ("Creation date", citation.get("date")),
+                                ("Identifier", citation.get("identifier")),
+                                ("Reference system", ", ".join(references)),
+                                (
+                                    "Contact",
+                                    contact.get("address", {}).get(
+                                        "electronicMailAddress"
+                                    ),
+                                ),
+                            ]
+                            if value
+                        ],
+                    ),
+                    *[
+                        html.P(html.A(item.get("text"), href=item["href"]))
+                        for item in terms
+                        if item.get("href", "").startswith(("https://", "http://"))
+                    ],
+                ]
+            ),
             dbc.Row(
                 [
                     dbc.Col(
@@ -285,6 +396,18 @@ def layout(directory: Path) -> html.Main:
                 f"{len(frame) - modeled:,} buildings have no LoD 1.2, 1.3 or 2.2 geometry. Building counts use unique BAG identifiers."
             ),
             *status,
+            flag_table(
+                frame,
+                {
+                    "has_geometry": "Any geometry (reported flag)",
+                    "lod_0": "LoD 0",
+                    "lod_12": "LoD 1.2",
+                    "lod_13": "LoD 1.3",
+                    "lod_22": "LoD 2.2",
+                },
+                "Geometry",
+                "Buildings with geometry",
+            ),
             html.P(
                 "The reconstruction file, validation results and release metadata may cover different subsets. Unchecked tiles are excluded from validation totals."
             ),
@@ -313,12 +436,31 @@ def layout(directory: Path) -> html.Main:
                     ),
                 ],
             ),
+            flag_table(
+                frame,
+                {
+                    column: column.removeprefix("b3_mutatie_")
+                    .replace("_", " → ")
+                    .upper()
+                    for column in sorted(
+                        frame.filter(regex=r"^b3_mutatie_ahn[0-9]+_ahn[0-9]+$")
+                    )
+                },
+                "AHN comparison",
+                "Buildings flagged as changed",
+            ),
             *outputs(validation, index),
             html.H3("Attribute errors"),
-            table(["Format", "Attribute", "Code", "Error"], errors)
+            table(
+                ["Format", "Attribute", "Code", "Error", "Layer", "Tile", "Count"],
+                errors,
+            )
             if errors
             else html.P("No attribute errors reported."),
             html.H2("Geometric errors", id="geometry"),
+            html.P(f"Invalid GeoPackage 2D geometries · {invalid_2d:,}")
+            if invalid_2d > 0
+            else None,
             table(
                 [
                     "Format",

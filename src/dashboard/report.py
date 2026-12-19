@@ -46,13 +46,16 @@ def read_metadata(directory: Path) -> dict:
 def buildings(features: pd.DataFrame) -> pd.DataFrame:
     # Parent and part rows share a BAG identifier. A footprint alone is not a 3D model.
     lods = [f"lod_{lod.replace('.', '')}" for lod in LODS]
-    modeled = features[lods].eq(1).any(axis=1).groupby(features["identificatie"]).any()
+    flags = [c for c in ["has_geometry", "lod_0", *lods] if c in features]
+    coverage = (
+        features[flags].astype("Int8").groupby(features["identificatie"]).max().eq(1)
+    )
     parents = features.loc[features["id"] == features["identificatie"]]
     parents = parents.set_index("identificatie")
     if not parents.index.is_unique:
         raise ValueError("Multiple parent rows for the same BAG identifier")
-    result = parents.reindex(modeled.index)
-    result["modeled"] = modeled
+    result = parents.drop(columns=flags).reindex(coverage.index).join(coverage)
+    result["modeled"] = coverage[lods].any(axis=1)
     return result
 
 
@@ -81,7 +84,29 @@ def attribute_errors(validation: pd.DataFrame) -> list[list]:
                     errors[attribute].update(int(code) for code in codes if int(code))
         for attribute, codes in sorted(errors.items()):
             for code in sorted(codes):
-                rows.append([name, attribute, code, ERROR_NAMES.get(code, "Unknown")])
+                rows.append(
+                    [
+                        name,
+                        attribute,
+                        code,
+                        ERROR_NAMES.get(code, "Unknown"),
+                        "—",
+                        "—",
+                        "—",
+                    ]
+                )
+    if "gpkg_value_errors" in validation:
+        for tile, value in (
+            validation.set_index("tile_id")["gpkg_value_errors"].dropna().items()
+        ):
+            if not value:
+                continue
+            for layer, attributes in parse_field(value).items():
+                for attribute, errors in attributes.items():
+                    for error, count in errors.items():
+                        rows.append(
+                            [FORMATS["gpkg"], attribute, "—", error, layer, tile, count]
+                        )
     return rows
 
 
