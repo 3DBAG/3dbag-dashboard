@@ -4,3 +4,7 @@
 /dashboard_files/
 .idea
 .run
+
+__pycache__/
+.ruff_cache/
+/data/
