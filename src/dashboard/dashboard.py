@@ -8,7 +8,9 @@ import plotly.graph_objects as go
 from dash import Dash, dcc, html
 
 from dashboard.report import (
+    ERROR_NAMES,
     FORMATS,
+    attribute_counts,
     attribute_errors,
     buildings,
     data_directory,
@@ -121,6 +123,58 @@ def flag_table(frame: pd.DataFrame, labels: dict, heading: str, positive: str):
                 ]
             )
     return table([heading, "Reported", positive, "Share"], rows) if rows else None
+
+
+def attribute_cell(fields: dict):
+    if not fields:
+        return "—"
+    attributes, tiles = attribute_counts(fields)
+    summary = f"{attributes} attribute{'s' if attributes != 1 else ''} · {tiles:,} tile{'s' if tiles != 1 else ''}"
+    items = []
+    for (field, layer), affected in sorted(
+        fields.items(), key=lambda item: (item[0][0], item[0][1] or "")
+    ):
+        label = f"{layer}.{field}" if layer else field
+        reports = ", ".join(
+            f"{tile} ({count:,} values)" if count is not None else str(tile)
+            for tile, count in sorted(affected.items())
+        )
+        items.append(
+            html.Details(
+                [
+                    html.Summary(f"{label} ({len(affected):,})"),
+                    html.P(reports, className="tile-ids"),
+                ]
+            )
+        )
+    return html.Details([html.Summary(summary), *items], className="attribute-cell")
+
+
+def attribute_table(validation: pd.DataFrame):
+    groups = attribute_errors(validation)
+    if not groups:
+        return html.P("No attribute errors reported.")
+    formats = [
+        name
+        for key, name in FORMATS.items()
+        if f"{key}_attributes_with_errors" in validation
+        or f"{key}_value_errors" in validation
+    ]
+    codes = {label: code for code, label in ERROR_NAMES.items()}
+    rows = []
+    for error, by_format in sorted(groups.items()):
+        label = f"{error} ({codes[error]})" if error in codes else error
+        rows.append(
+            [label, *[attribute_cell(by_format.get(name, {})) for name in formats]]
+        )
+    return html.Div(
+        [
+            html.P(
+                "Each cell counts distinct attributes and tiles. Expand a cell to see fields and affected tile counts, then a field to see tile IDs and reported value counts. A dash means no errors reported."
+            ),
+            table(["Failure type (code)", *formats], rows),
+        ]
+    )
 
 
 def outputs(validation: pd.DataFrame, index: pd.DataFrame | None) -> list:
@@ -303,7 +357,6 @@ def layout(directory: Path) -> html.Main:
         ("3D coverage", percentage(modeled, len(frame))),
         ("Validated tiles", coverage),
     ]
-    errors = attribute_errors(validation)
     invalid_2d = (
         validation["gpkg_nr_invalid_2d_geom"].sum()
         if "gpkg_nr_invalid_2d_geom" in validation
@@ -451,12 +504,7 @@ def layout(directory: Path) -> html.Main:
             ),
             *outputs(validation, index),
             html.H3("Attribute errors"),
-            table(
-                ["Format", "Attribute", "Code", "Error", "Layer", "Tile", "Count"],
-                errors,
-            )
-            if errors
-            else html.P("No attribute errors reported."),
+            attribute_table(validation),
             html.H2("Geometric errors", id="geometry"),
             html.P(f"Invalid GeoPackage 2D geometries · {invalid_2d:,}")
             if invalid_2d > 0

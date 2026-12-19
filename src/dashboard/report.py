@@ -71,43 +71,39 @@ def incomplete_lods(value: str) -> bool:
     return not {"0", *LODS}.issubset(map(str, parse_field(value)))
 
 
-def attribute_errors(validation: pd.DataFrame) -> list[list]:
-    rows = []
+def attribute_errors(validation: pd.DataFrame) -> dict:
+    """Group each failure by format and original field, retaining affected tiles."""
+    groups = defaultdict(lambda: defaultdict(lambda: defaultdict(dict)))
+    tiles = validation["tile_id"]
     for key, name in FORMATS.items():
         column = f"{key}_attributes_with_errors"
         if column not in validation:
             continue
-        errors = defaultdict(set)
-        for value in validation[column].dropna():
-            if value:
-                for attribute, codes in parse_field(value).items():
-                    errors[attribute].update(int(code) for code in codes if int(code))
-        for attribute, codes in sorted(errors.items()):
-            for code in sorted(codes):
-                rows.append(
-                    [
-                        name,
-                        attribute,
-                        code,
-                        ERROR_NAMES.get(code, "Unknown"),
-                        "—",
-                        "—",
-                        "—",
-                    ]
-                )
+        for tile, value in zip(tiles, validation[column], strict=True):
+            if pd.isna(value) or not value:
+                continue
+            for attribute, codes in parse_field(value).items():
+                for code in map(int, codes):
+                    if code:
+                        error = ERROR_NAMES.get(code, f"Unknown code {code}")
+                        groups[error][name][(attribute, None)][tile] = None
+
     if "gpkg_value_errors" in validation:
-        for tile, value in (
-            validation.set_index("tile_id")["gpkg_value_errors"].dropna().items()
-        ):
-            if not value:
+        for tile, value in zip(tiles, validation["gpkg_value_errors"], strict=True):
+            if pd.isna(value) or not value:
                 continue
             for layer, attributes in parse_field(value).items():
                 for attribute, errors in attributes.items():
                     for error, count in errors.items():
-                        rows.append(
-                            [FORMATS["gpkg"], attribute, "—", error, layer, tile, count]
-                        )
-    return rows
+                        label = error.replace("_", " ").capitalize()
+                        groups[label][FORMATS["gpkg"]][(attribute, layer)][tile] = count
+    return dict(groups)
+
+
+def attribute_counts(fields: dict) -> tuple[int, int]:
+    names = {field.split("attribute__")[-1] for field, _ in fields}
+    tiles = {tile for affected in fields.values() for tile in affected}
+    return len(names), len(tiles)
 
 
 def percentage(count: int, total: int) -> str:

@@ -7,6 +7,7 @@ import pandas as pd
 
 from convert_to_parquet import convert
 from dashboard.report import (
+    attribute_counts,
     attribute_errors,
     buildings,
     distribution,
@@ -63,6 +64,7 @@ class ReportTests(unittest.TestCase):
     def test_attribute_errors(self):
         frame = pd.DataFrame(
             {
+                "tile_id": ["a", "b"],
                 "cj_attributes_with_errors": ["{}", None],
                 "ifc_attributes_with_errors": [
                     '{"height": [2]}',
@@ -70,14 +72,14 @@ class ReportTests(unittest.TestCase):
                 ],
             }
         )
+        groups = attribute_errors(frame)
         self.assertEqual(
-            attribute_errors(frame),
-            [
-                ["IFC", "height", 2, "Missing building attribute", "—", "—", "—"],
-                ["IFC", "height", 99, "Unknown", "—", "—", "—"],
-            ],
+            attribute_counts(groups["Missing building attribute"]["IFC"]), (1, 2)
         )
-        self.assertEqual(attribute_errors(frame.iloc[:0]), [])
+        self.assertEqual(
+            groups["Unknown code 99"]["IFC"][("height", None)], {"b": None}
+        )
+        self.assertEqual(attribute_errors(frame.iloc[:0]), {})
         self.assertEqual(percentage(0, 0), "—")
 
     def test_combined_attribute_and_value_errors(self):
@@ -88,13 +90,16 @@ class ReportTests(unittest.TestCase):
                 "gpkg_value_errors": ['{"lod0":{"date":{"INCORRECT_VALUE":6}}}'],
             }
         )
+        frame["gpkg_attributes_with_errors"] = [
+            '{"semantics.attribute__date":[7], "height":[7]}'
+        ]
+        groups = attribute_errors(frame)
         self.assertEqual(
-            attribute_errors(frame),
-            [
-                ["CityJSON", "height", 5, "Incorrect data type", "—", "—", "—"],
-                ["GeoPackage", "date", "—", "INCORRECT_VALUE", "lod0", "3/384/896", 6],
-            ],
+            attribute_counts(groups["Incorrect data type"]["CityJSON"]), (1, 1)
         )
+        fields = groups["Incorrect value"]["GeoPackage"]
+        self.assertEqual(attribute_counts(fields), (2, 1))
+        self.assertEqual(fields[("date", "lod0")], {"3/384/896": 6})
 
     def test_cache_freshness(self):
         with TemporaryDirectory() as tmp:

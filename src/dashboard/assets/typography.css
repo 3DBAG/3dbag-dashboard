@@ -111,3 +111,11 @@ details .table-responsive { box-shadow: none; margin: 0; }
     h1 { font-size: 1.5rem; }
     nav { margin-left: -.75rem; }
 }
+
+.attribute-cell, .attribute-cell details {
+    margin: 0;
+    box-shadow: none;
+    overflow-wrap: anywhere;
+}
+.attribute-cell summary { padding: .5rem; }
+.attribute-cell details summary { font-weight: 400; }
