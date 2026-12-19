@@ -21,6 +21,11 @@ from dashboard.report import (
     read_table,
 )
 
+CHART_COLORS = ["#2d5fc1", "#24a1c8", "#2c3e50", "#b4dde6", "#4f7de6"]
+AHN_COLORS = dict(
+    zip(("AHN6", "AHN5", "AHN4", "AHN3", "AHN2"), CHART_COLORS, strict=True)
+)
+
 
 def table(headers: list[str], rows: list) -> dbc.Table:
     return dbc.Table(
@@ -29,19 +34,22 @@ def table(headers: list[str], rows: list) -> dbc.Table:
             html.Tbody([html.Tr([html.Td(value) for value in row]) for row in rows]),
         ],
         responsive=True,
-        striped=True,
         hover=True,
         class_name="align-middle",
     )
 
 
 def chart(title: str, fig: go.Figure) -> dbc.Card:
+    for trace in fig.select_traces("bar"):
+        if trace.name in AHN_COLORS:
+            trace.marker.color = AHN_COLORS[trace.name]
     fig.update_layout(
         template="plotly_white",
-        colorway=["#087e83", "#4660b0", "#d06a24", "#964e87"],
+        colorway=CHART_COLORS,
         margin={"l": 45, "r": 18, "t": 10, "b": 35},
         legend={"orientation": "h", "y": -0.2},
-        font={"family": "system-ui"},
+        font={"family": "Inter, sans-serif", "color": "#4a4a4a", "size": 13},
+        hoverlabel={"bgcolor": "#2c3e50", "font_color": "white"},
         paper_bgcolor="rgba(0,0,0,0)",
     )
     return dbc.Card(
@@ -77,13 +85,24 @@ def breakdown(series: pd.Series) -> go.Figure:
         for label in counts.index
     ]
     return go.Figure(
-        go.Pie(labels=labels, values=counts.tolist(), hole=0.56, textinfo="percent")
+        go.Pie(
+            labels=labels,
+            values=counts.tolist(),
+            hole=0.56,
+            textinfo="percent",
+            marker_colors=[AHN_COLORS.get(label, "#808080") for label in labels]
+            if any(label in AHN_COLORS for label in labels)
+            else None,
+        )
     )
 
 
 def tile_issues(label: str, ids: pd.Series) -> html.Details:
     return html.Details(
-        [html.Summary(f"{label} ({len(ids):,})"), html.P(", ".join(sorted(ids)))]
+        [
+            html.Summary(f"{label} ({len(ids):,})"),
+            html.P(", ".join(sorted(ids)), className="tile-ids"),
+        ]
     )
 
 
@@ -149,26 +168,27 @@ def lineage_tables(lineage: dict) -> list:
             else item["name"]
         )
         software.append(
-            [name, item.get("description"), (item.get("version") or "—").strip(",")]
+            [
+                name,
+                item.get("description"),
+                html.Code((item.get("version") or "—").strip(",")),
+            ]
         )
     steps = lineage["processStep"]
-    fields = [
-        key
-        for key in (
-            "name",
-            "featureCount",
-            "partitionCount",
-            "dataVersion",
-            "dateTime",
-            "runId",
-        )
-        if any(key in step for step in steps)
-    ]
+    labels = {
+        "name": "Process",
+        "featureCount": "Features",
+        "partitionCount": "Partitions",
+        "dataVersion": "Data version",
+        "dateTime": "Date and time",
+        "runId": "Run ID",
+    }
+    fields = [key for key in labels if any(key in step for step in steps)]
     return [
         html.H2("Release lineage", id="lineage"),
         html.H3("Input processing"),
         table(
-            fields,
+            [labels[key] for key in fields],
             [
                 [step.get(key) if step.get(key) is not None else "—" for key in fields]
                 for step in steps
@@ -211,7 +231,7 @@ def layout(directory: Path) -> html.Main:
     if "reconstruction_status" in frame:
         status = [
             html.P(
-                "Recorded status • "
+                "Recorded status · "
                 + " · ".join(
                     f"{key} ({value:,})"
                     for key, value in frame["reconstruction_status"]
@@ -225,18 +245,24 @@ def layout(directory: Path) -> html.Main:
         [
             html.Header(
                 [
-                    html.Small(f"3DBAG   /   {edition}"),
-                    html.H1("Reconstruction quality"),
+                    html.H1(
+                        [
+                            html.Span("3DBAG", className="brand"),
+                            " Reconstruction quality",
+                        ]
+                    ),
+                    html.Span(edition, className="edition"),
                     html.Nav(
                         [
                             html.A(title, href=f"#{anchor}")
                             for anchor, title in [
                                 ("cloud", "Point clouds"),
                                 ("outputs", "Output formats"),
-                                ("geometry", "Geometry"),
+                                ("geometry", "Geometric errors"),
                                 ("lineage", "Release lineage"),
                             ]
-                        ]
+                        ],
+                        **{"aria-label": "Dashboard sections"},
                     ),
                 ]
             ),
@@ -244,7 +270,7 @@ def layout(directory: Path) -> html.Main:
                 [
                     dbc.Col(
                         dbc.Card(
-                            dbc.CardBody([html.Small(label), html.Strong(value)]),
+                            dbc.CardBody([html.Span(label), html.Strong(value)]),
                             class_name="h-100",
                         ),
                         xs=12,
@@ -253,7 +279,7 @@ def layout(directory: Path) -> html.Main:
                     )
                     for label, value in metrics
                 ],
-                class_name="g-3 mb-4 mt-1",
+                class_name="metrics g-3 mb-4 mt-1",
             ),
             html.P(
                 f"{len(frame) - modeled:,} buildings have no LoD 1.2, 1.3 or 2.2 geometry. Building counts use unique BAG identifiers."

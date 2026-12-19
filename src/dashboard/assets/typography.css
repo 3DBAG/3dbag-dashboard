@@ -1,18 +1,113 @@
-body { margin: 0; background: #f3f6fa; color: #173249; font: 16px/1.5 system-ui, sans-serif; }
-main { max-width: 1440px; margin: auto; padding: 3vw; }
-header { padding: clamp(20px,4vw,48px); background: #11354b; color: white; border-radius: 16px; }
-small { font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
-header small { color: #7ce0d4; }
-h1 { margin: .25em 0 .6em; line-height: 1.1; font-size: clamp(1.7rem,5vw,3.8rem); letter-spacing: -.04em; }
-h2 { margin: 2em 0 .4em; scroll-margin-top: 1em; }
-h3 { margin: 1.5em 0 .6em; }
-nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
-a { color: #006973; text-underline-offset: .2em; }
-nav a { color: white; }
-.card, details { border: 1px solid #dfe6ed; background: white; border-radius: 12px; }
-.card h3 { margin-top: 0; }
-strong { display: block; font-size: 1.8rem; color: #006973; font-variant-numeric: tabular-nums; }
-.table { font-size: .92rem; font-variant-numeric: tabular-nums; }
-td { overflow-wrap: anywhere; min-width: 6em; }
-details { margin: 6px 0; padding: 10px 16px; }
-summary { cursor: pointer; font-weight: 550; }
+@import url("https://fonts.googleapis.com/css2?family=Barlow:wght@700&family=Inter:wght@400;600;700&family=Roboto+Mono&display=swap");
+
+/* Match the viewer's Bulma theme inside the dashboard iframe. */
+:root {
+    --primary: #2c3e50;
+    --link: #4f7de6;
+    --blue-dark: #2d5fc1;
+    --box-shadow: 0 .5em 1em -.125em rgb(10 10 10 / 10%), 0 0 0 1px rgb(10 10 10 / 2%);
+    --bs-body-font-family: Inter, sans-serif;
+    --bs-body-color: #4a4a4a;
+    --bs-heading-color: #363636;
+    --bs-border-color: #dbdbdb;
+}
+
+body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+main {
+    padding: 1.5rem;
+}
+
+header, nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+header {
+    gap: .75rem 1rem;
+    margin-bottom: 1.5rem;
+}
+
+h1, h2, h3, .h5 {
+    font-weight: 600;
+    line-height: 1.125;
+}
+
+h1 { margin: 0; font-size: 2rem; }
+h2 { margin: 1.5em 0 .75em; font-size: 1.75rem; scroll-margin-top: 1rem; }
+h3 { margin: 1.5em 0 .75em; font-size: 1.5rem; }
+.card h3 { margin-top: 0; font-size: 1.25rem; }
+
+.brand {
+    font: bold 1em Barlow, sans-serif;
+    color: #000;
+}
+
+.edition {
+    padding: .25em .75em;
+    border-radius: 4px;
+    background: #f5f5f5;
+    font-size: .75rem;
+}
+
+a { color: var(--link); text-decoration: none; }
+a:hover { color: #363636; }
+:focus-visible { outline: 2px solid var(--blue-dark); }
+
+nav { margin-left: auto; }
+nav a {
+    padding: .75rem;
+    color: #0a0a0a;
+}
+
+nav a:hover, nav a:focus-visible, summary:hover {
+    background: #fafafa;
+    color: var(--blue-dark);
+}
+
+.card, .table-responsive, details {
+    border: 0;
+    border-radius: 6px;
+    box-shadow: var(--box-shadow);
+    background: white;
+}
+
+.card-body, .table-responsive { padding: 1.25rem; }
+.metrics strong {
+    display: block;
+    font-size: 1.75rem;
+    color: var(--primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.table-responsive, details { margin-bottom: 1.5rem; }
+.table {
+    --bs-table-hover-bg: #fafafa;
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.table th { color: #363636; border-bottom-width: 2px; }
+.table td, .table th { padding: .5em .75em; min-width: 6em; }
+.table td { overflow-wrap: break-word; }
+.table code { overflow-wrap: anywhere; }
+.table tbody tr:last-child td { border-bottom: 0; }
+
+summary { padding: .75em 1.25em; font-weight: 600; color: var(--primary); }
+details .table-responsive { box-shadow: none; margin: 0; }
+.tile-ids, code {
+    font: .875rem/1.5 "Roboto Mono", monospace;
+    color: var(--primary);
+}
+.tile-ids { padding: 0 1.25rem 1rem; margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 768px) {
+    main, .card-body, .table-responsive { padding: 1rem; }
+    .table td, .table th { padding: .5em; font-size: .875rem; }
+    h1 { font-size: 1.5rem; }
+    nav { margin-left: -.75rem; }
+}
