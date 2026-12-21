@@ -1,5 +1,6 @@
 """3DBAG release quality dashboard."""
 
+from collections import Counter
 from pathlib import Path
 
 import dash_bootstrap_components as dbc
@@ -7,12 +8,12 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import Dash, dcc, html
 
+from dashboard.reconstruction import Flags, summarize
 from dashboard.report import (
     ERROR_NAMES,
     FORMATS,
     attribute_counts,
     attribute_errors,
-    buildings,
     data_directory,
     distribution,
     error_chart,
@@ -21,6 +22,7 @@ from dashboard.report import (
     percentage,
     read_metadata,
     read_table,
+    table_path,
 )
 
 CHART_COLORS = ["#2d5fc1", "#24a1c8", "#2c3e50", "#b4dde6", "#4f7de6"]
@@ -78,18 +80,18 @@ def chart_row(cards: list[dbc.Card]) -> dbc.Row:
     )
 
 
-def breakdown(series: pd.Series) -> go.Figure:
-    counts = series.fillna("Unknown").value_counts()
+def breakdown(counts: Counter[str]) -> go.Figure:
+    ranked = counts.most_common()
     labels = [
         str(label).upper()
         if str(label).lower().startswith("ahn")
         else str(label).strip("_").replace("_", " ").capitalize()
-        for label in counts.index
+        for label, _ in ranked
     ]
     return go.Figure(
         go.Pie(
             labels=labels,
-            values=counts.tolist(),
+            values=[value for _, value in ranked],
             hole=0.56,
             textinfo="percent",
             marker_colors=[AHN_COLORS.get(label, "#808080") for label in labels]
@@ -108,18 +110,18 @@ def tile_issues(label: str, ids: pd.Series) -> html.Details:
     )
 
 
-def flag_table(frame: pd.DataFrame, labels: dict, heading: str, positive: str):
+def flag_table(flags: Flags, labels: dict, heading: str, positive: str):
     rows = []
     for column, label in labels.items():
-        if column in frame:
-            values = frame[column].dropna()
-            count = int(values.eq(True).sum())
+        if column in flags:
+            reported = flags[column].total()
+            count = flags[column][True]
             rows.append(
                 [
                     label,
-                    f"{len(values):,}",
+                    f"{reported:,}",
                     f"{count:,}",
-                    percentage(count, len(values)),
+                    percentage(count, reported),
                 ]
             )
     return table([heading, "Reported", positive, "Share"], rows) if rows else None
@@ -333,7 +335,7 @@ def layout(directory: Path) -> html.Main:
         for constraint in info.get("resourceConstraints", [])
         for item in constraint.get("otherConstraints", [])
     ]
-    frame = buildings(read_table(directory, "reconstructed_features"))
+    summary = summarize(table_path(directory, "reconstructed_features"))
     validation = read_table(directory, "validate_compressed_files")
     index = (
         read_table(directory, "export_index")
@@ -342,7 +344,6 @@ def layout(directory: Path) -> html.Main:
         )
         else None
     )
-    modeled = int(frame["modeled"].sum())
     tiles = (
         validation["tile_id"].nunique()
         if index is None
@@ -352,9 +353,9 @@ def layout(directory: Path) -> html.Main:
         f"{tiles:,}" if index is None else f"{tiles:,} / {index['tile_id'].nunique():,}"
     )
     metrics = [
-        ("Buildings in input file", f"{len(frame):,}"),
-        ("With 3D geometry", f"{modeled:,}"),
-        ("3D coverage", percentage(modeled, len(frame))),
+        ("Buildings in input file", f"{summary.total:,}"),
+        ("With 3D geometry", f"{summary.modeled:,}"),
+        ("3D coverage", percentage(summary.modeled, summary.total)),
         ("Validated tiles", coverage),
     ]
     invalid_2d = (
@@ -363,16 +364,12 @@ def layout(directory: Path) -> html.Main:
         else 0
     )
     status = []
-    if "reconstruction_status" in frame:
+    if statuses := summary.categories.get("reconstruction_status"):
         status = [
             html.P(
                 "Recorded status · "
                 + " · ".join(
-                    f"{key} ({value:,})"
-                    for key, value in frame["reconstruction_status"]
-                    .fillna("Unknown")
-                    .value_counts()
-                    .items()
+                    f"{key} ({value:,})" for key, value in statuses.most_common()
                 )
             )
         ]
@@ -386,7 +383,7 @@ def layout(directory: Path) -> html.Main:
                             " Reconstruction quality",
                         ]
                     ),
-                    html.Span(edition, className="edition"),
+                    html.Span(f"3DBAG version {edition}", className="edition"),
                     html.Nav(
                         [
                             html.A(title, href=f"#{anchor}")
@@ -446,11 +443,11 @@ def layout(directory: Path) -> html.Main:
                 class_name="metrics g-3 mb-4 mt-1",
             ),
             html.P(
-                f"{len(frame) - modeled:,} buildings have no LoD 1.2, 1.3 or 2.2 geometry. Building counts use unique BAG identifiers."
+                f"{summary.total - summary.modeled:,} buildings have no LoD 1.2, 1.3 or 2.2 geometry. Building counts use unique BAG identifiers."
             ),
             *status,
             flag_table(
-                frame,
+                summary.flags,
                 {
                     "has_geometry": "Any geometry (reported flag)",
                     "lod_0": "LoD 0",
@@ -467,8 +464,13 @@ def layout(directory: Path) -> html.Main:
             html.H2("Point clouds", id="cloud"),
             chart_row(
                 [
-                    chart("Selected source", breakdown(frame["b3_pw_bron"])),
-                    chart("Selection reason", breakdown(frame["b3_pw_selectie_reden"])),
+                    chart(
+                        "Selected source", breakdown(summary.categories["b3_pw_bron"])
+                    ),
+                    chart(
+                        "Selection reason",
+                        breakdown(summary.categories["b3_pw_selectie_reden"]),
+                    ),
                 ],
             ),
             html.P(
@@ -476,28 +478,25 @@ def layout(directory: Path) -> html.Main:
             ),
             chart_row(
                 [
-                    chart(
-                        "No-data fraction", distribution(frame, "nodata_fractie", 1, 20)
-                    ),
+                    chart("No-data fraction", distribution(summary, "nodata_fractie")),
                     chart(
                         "No-data radius (m)",
-                        distribution(frame, "nodata_radius", 5, 50),
+                        distribution(summary, "nodata_radius"),
                     ),
                     chart(
                         "Point density (points/m²)",
-                        distribution(frame, "puntdichtheid", 100, 20),
+                        distribution(summary, "puntdichtheid"),
                     ),
                 ],
             ),
             flag_table(
-                frame,
+                summary.flags,
                 {
                     column: column.removeprefix("b3_mutatie_")
                     .replace("_", " → ")
                     .upper()
-                    for column in sorted(
-                        frame.filter(regex=r"^b3_mutatie_ahn[0-9]+_ahn[0-9]+$")
-                    )
+                    for column in summary.flags
+                    if column.startswith("b3_mutatie_")
                 },
                 "AHN comparison",
                 "Buildings flagged as changed",
