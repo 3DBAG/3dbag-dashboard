@@ -24,7 +24,8 @@ class DashboardTests(unittest.TestCase):
         edition = read_metadata(data_directory())["identificationInfo"]["citation"][
             "edition"
         ]
-        self.assertIn(edition, response.get_data(as_text=True))
+        # ctl's verifyEdition looks for the whole quoted string in the layout.
+        self.assertIn(f'"3DBAG version {edition}"', response.get_data(as_text=True))
         self.assertIn("CityJSON", response.get_data(as_text=True))
 
     def test_graph_containers_have_height(self):

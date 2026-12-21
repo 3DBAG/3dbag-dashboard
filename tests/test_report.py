@@ -3,18 +3,20 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
 import pandas as pd
 
 from convert_to_parquet import convert
+from dashboard.reconstruction import summarize
 from dashboard.report import (
     attribute_counts,
     attribute_errors,
-    buildings,
     distribution,
     incomplete_lods,
     parse_field,
     percentage,
     read_table,
+    table_path,
 )
 
 
@@ -22,19 +24,32 @@ class ReportTests(unittest.TestCase):
     def test_building_parts_contribute_geometry_once(self):
         frame = pd.DataFrame(
             {
-                "id": ["a", "a-0", "a-1", "b"],
-                "identificatie": ["a", "a", "a", "b"],
-                "lod_12": [0, 0, 0, 0],
-                "lod_13": [0, 0, 0, 0],
-                "lod_22": [0, 1, 1, 0],
-                "b3_nodata_fractie_ahn6": [0, 0, 0, 1],
+                "id": ["a", "b", "a-0", "c-0", "a-1"],
+                "identificatie": ["a", "b", "a", "c", "a"],
+                "lod_12": [0, 0, 1, 0, 0],
+                "lod_13": [0, 0, 0, 0, 0],
+                "lod_22": [0, 0, 1, 1, 1],
+                "b3_nodata_fractie_ahn6": [0, 1, 0, 0, 0],
+                "b3_pw_bron": ["ahn6", None, "ahn5", "ahn5", "ahn5"],
+                "b3_mutatie_ahn6_ahn7": [True, None, False, False, False],
             }
         )
-        result = buildings(frame)
-        self.assertEqual(result.modeled.to_dict(), {"a": True, "b": False})
-        trace = distribution(result, "nodata_fractie", 1, 2).data[0]
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            name = "reconstructed_features"
+            frame.to_csv(directory / f"{name}.csv", index=False)
+            csv = summarize(table_path(directory, name))
+            # The parts of a building may occur in multiple row groups.
+            frame.to_parquet(directory / f"{name}.parquet", row_group_size=2)
+            result = summarize(table_path(directory, name))
+        self.assertEqual(result, csv)
+        self.assertEqual((result.total, result.modeled), (3, 2))
+        self.assertEqual(result.flags["lod_22"], {True: 2, False: 1})
+        self.assertEqual(result.flags["b3_mutatie_ahn6_ahn7"], {True: 1})
+        self.assertEqual(result.categories["b3_pw_bron"], {"ahn6": 1, "Unknown": 2})
+        trace = distribution(result, "nodata_fractie").data[0]
         self.assertEqual(trace.name, "AHN6")
-        self.assertEqual(list(trace.y), [0.5, 0.5])
+        self.assertEqual(list(trace.y), [0.5] + [0.0] * 18 + [0.5])
 
     def test_geometry_flags_preserve_missing_and_include_parts(self):
         frame = pd.DataFrame(
@@ -48,11 +63,44 @@ class ReportTests(unittest.TestCase):
                 "lod_22": [0, 0, 0, None],
             }
         )
-        result = buildings(frame)
-        self.assertTrue(result.loc["a", "has_geometry"])
-        self.assertTrue(result.loc["b", "lod_0"])
-        self.assertTrue(pd.isna(result.loc["c", "lod_0"]))
-        self.assertEqual(result.modeled.tolist(), [True, False, False])
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "features.parquet"
+            frame.to_parquet(path)
+            result = summarize(path)
+            self.assertEqual(result.flags["has_geometry"], {True: 2})
+            self.assertEqual(result.flags["lod_0"], {True: 2})
+            self.assertEqual(result.flags["lod_12"], {True: 1, False: 1})
+            self.assertEqual((result.total, result.modeled), (3, 1))
+
+            pd.concat([frame, frame.iloc[:1]]).to_parquet(path, row_group_size=2)
+            with self.assertRaisesRegex(ValueError, "Multiple parent"):
+                summarize(path)
+
+    def test_distribution_boundaries_and_denominator(self):
+        values = [-1, 0, np.nextafter(0.1, 0), 0.1, 0.3, 1, 2, None]
+        ids = [f"building{i}" for i in range(len(values))]
+        frame = pd.DataFrame(
+            {
+                "id": ids,
+                "identificatie": ids,
+                "lod_12": 0,
+                "lod_13": 0,
+                "lod_22": 0,
+                "b3_nodata_fractie_ahn7": values,
+                "b3_nodata_fractie_ahn8": None,
+                "b3_nodata_fractie_ahn7_other": "unused",
+            }
+        )
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "features.parquet"
+            frame.to_parquet(path)
+            result = summarize(path)
+        measured = frame["b3_nodata_fractie_ahn7"].dropna()
+        counts, _ = np.histogram(measured, bins=20, range=(0, 1))
+        self.assertEqual(
+            result.distributions["nodata_fractie"],
+            {"AHN7": (counts / len(measured)).tolist()},
+        )
 
     def test_lod_encoding(self):
         self.assertFalse(incomplete_lods('["2.2", "0", "1.3", "1.2"]'))

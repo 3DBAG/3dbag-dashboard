@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from dashboard.reconstruction import DISTRIBUTIONS, Reconstruction
+
 FORMATS = {"cj": "CityJSON", "obj": "OBJ", "gpkg": "GeoPackage", "ifc": "IFC"}
 LODS = ("1.2", "1.3", "2.2")
 ERROR_NAMES = {
@@ -29,34 +31,25 @@ def data_directory() -> Path:
     )
 
 
-def read_table(directory: Path, name: str) -> pd.DataFrame:
+def table_path(directory: Path, name: str) -> Path:
     csv = directory / f"{name}.csv"
     parquet = directory / f"{name}.parquet"
     if parquet.is_file() and (
         not csv.is_file() or parquet.stat().st_mtime_ns >= csv.stat().st_mtime_ns
     ):
-        return pd.read_parquet(parquet)
-    return pd.read_csv(csv, low_memory=False)
+        return parquet
+    return csv
+
+
+def read_table(directory: Path, name: str) -> pd.DataFrame:
+    path = table_path(directory, name)
+    if path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    return pd.read_csv(path, low_memory=False)
 
 
 def read_metadata(directory: Path) -> dict:
     return json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-
-
-def buildings(features: pd.DataFrame) -> pd.DataFrame:
-    # Parent and part rows share a BAG identifier. A footprint alone is not a 3D model.
-    lods = [f"lod_{lod.replace('.', '')}" for lod in LODS]
-    flags = [c for c in ["has_geometry", "lod_0", *lods] if c in features]
-    coverage = (
-        features[flags].astype("Int8").groupby(features["identificatie"]).max().eq(1)
-    )
-    parents = features.loc[features["id"] == features["identificatie"]]
-    parents = parents.set_index("identificatie")
-    if not parents.index.is_unique:
-        raise ValueError("Multiple parent rows for the same BAG identifier")
-    result = parents.drop(columns=flags).reindex(coverage.index).join(coverage)
-    result["modeled"] = coverage[lods].any(axis=1)
-    return result
 
 
 def parse_field(value: str) -> dict | list:
@@ -164,23 +157,13 @@ def error_chart(validation: pd.DataFrame, key: str) -> go.Figure:
     return fig
 
 
-def distribution(
-    frame: pd.DataFrame, metric: str, limit: float, bins: int
-) -> go.Figure:
-    """Pre-bin each AHN series so the browser never receives individual buildings."""
+def distribution(summary: Reconstruction, metric: str) -> go.Figure:
     fig = go.Figure()
-    prefix = f"b3_{metric}_"
-    for column in sorted(frame.filter(regex=f"^{prefix}ahn[0-9]+$")):
-        values = frame[column].dropna()
-        if values.empty:
-            continue
-        counts, edges = np.histogram(values, bins=bins, range=(0, limit))
-        fig.add_bar(
-            name=column.removeprefix(prefix).upper(),
-            x=((edges[1:] + edges[:-1]) / 2).tolist(),
-            y=(counts / len(values)).tolist(),
-            hovertemplate="%{y:.2%}",
-        )
+    limit, bins = DISTRIBUTIONS[metric]
+    edges = np.linspace(0, limit, bins + 1)
+    centers = ((edges[1:] + edges[:-1]) / 2).tolist()
+    for source, shares in summary.distributions[metric].items():
+        fig.add_bar(name=source, x=centers, y=shares, hovertemplate="%{y:.2%}")
     fig.update_yaxes(tickformat=".0%")
     fig.update_xaxes(range=[0, limit])
     return fig
