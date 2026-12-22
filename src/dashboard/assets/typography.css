@@ -96,6 +96,13 @@ nav a:hover, nav a:focus-visible, summary:hover {
 .table td { overflow-wrap: break-word; }
 .table code { overflow-wrap: anywhere; }
 .table tbody tr:last-child td { border-bottom: 0; }
+.file-sizes .table :is(th, td) { min-width: 0; white-space: nowrap; }
+.file-sizes .table :is(th, td):not(:first-child) { text-align: right; }
+.file-sizes .table :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    background-color: white;
+}
 
 summary { padding: .75em 1.25em; font-weight: 600; color: var(--primary); }
 details .table-responsive { box-shadow: none; margin: 0; }

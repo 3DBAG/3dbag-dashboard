@@ -35,10 +35,19 @@ export BAG3D_DATA_DIR=/absolute/path/to/release-data
 - `reconstructed_features.parquet` or `.csv` supplies building and building part rows.
 - `validate_compressed_files.parquet` or `.csv` supplies per-tile validation results.
 - Optional `export_index.csv` adds the indexed tile count and flags unavailable formats.
+- Optional `file_sizes.json`, `_release.json` or `file_sizes.parquet` adds published file sizes under **Output formats**.
 
 Compare geometry coverage by LoD and see how many buildings were flagged as changed between AHN editions. Shares exclude missing flags. The output section lists format availability, validation status and attribute errors. The geometric errors section reports invalid GeoPackage 2D geometries when detected.
 
-The app can read CSV directly. To speed up startup, run `uv run --locked python convert_to_parquet.py ./data` (substitute your release data directory if needed). This replaces the two generated Parquet files. The app prefers a Parquet file when it is at least as recent as its CSV or when the CSV is absent.
+The app can read CSV and JSON directly. To speed up startup, run `uv run --locked python convert_to_parquet.py ./data` (substitute your release data directory if needed). This rebuilds Parquet caches for the two CSV files and the optional size inventory. The app prefers a Parquet file when it is at least as recent as its source or when the source is absent.
+
+### Published file sizes
+
+The object-store deployment uses the publication service and dashboard loader in `3dbag-ctl`. They fetch a filtered `file_sizes.json` for the edition selected by the metadata redirect. This works with existing committed releases. No tile downloads are required. Without an inventory the dashboard skips this section.
+
+For local use, put the matching edition's filtered inventory or private `_release.json` in the data directory. Keep the private file out of public download directories. Both JSON inputs have a `release` string and a `files` object keyed by relative path, with a `size` in bytes for each entry. The converter keeps only `path`, `format` and `size_bytes` in `file_sizes.parquet` and stores the edition in the file metadata.
+
+Each tile archive counts once, including ZIP files with multiple members. Individual `.glb` files under `cesium3dtiles/lod12`, `lod13` and `lod22` are grouped by LoD. The nationwide GeoPackage is reported separately. Statistics use stored bytes, decimal units and linearly interpolated percentiles. Whiskers cover the full range. The chart switches to a linear scale if any file is empty.
 
 Each worker builds the Dash layout once. DuckDB scans the reconstruction file twice, grouping geometry flags by BAG identifier and then aggregating point-cloud statistics from parent rows. Only totals, category counts and histogram bins reach Python. DuckDB uses two threads and a 384 MB memory limit per worker. Allow additional memory for the Python process and writable temporary disk space for grouping large editions (`TMPDIR` defaults to the system temporary directory).
 
