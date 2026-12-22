@@ -8,6 +8,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import Dash, dcc, html
 
+from dashboard.file_sizes import format_size, size_chart, summarize_sizes
 from dashboard.reconstruction import Flags, summarize
 from dashboard.report import (
     ERROR_NAMES,
@@ -50,7 +51,7 @@ def chart(title: str, fig: go.Figure) -> dbc.Card:
     fig.update_layout(
         template="plotly_white",
         colorway=CHART_COLORS,
-        margin={"l": 45, "r": 18, "t": 10, "b": 35},
+        margin={"l": 45, "r": 18, "t": fig.layout.margin.t or 10, "b": 35},
         legend={"orientation": "h", "y": -0.2},
         font={"family": "Inter, sans-serif", "color": "#4a4a4a", "size": 13},
         hoverlabel={"bgcolor": "#2c3e50", "font_color": "white"},
@@ -249,6 +250,51 @@ def outputs(validation: pd.DataFrame, index: pd.DataFrame | None) -> list:
         ),
         *issues,
     ]
+
+
+def file_sizes(directory: Path, edition: str) -> list:
+    rows, national = summarize_sizes(directory, edition)
+    if not rows and national is None:
+        return []
+    section = [html.H3("Published file sizes", id="file-sizes")]
+    if rows:
+        fig = size_chart(rows)
+        scale = "logarithmic" if fig.layout.xaxis.type == "log" else "linear"
+        headers = [
+            "Format",
+            "Files",
+            "Min",
+            "Q1",
+            "Median",
+            "Q3",
+            "P95",
+            "P99",
+            "Max",
+            "Total",
+        ]
+        values = [
+            [row.label, f"{row.count:,}", *map(format_size, row.statistics())]
+            for row in rows
+        ]
+        section.extend(
+            [
+                html.P(
+                    "Each file is a compressed tile archive or a 3D Tiles GLB. "
+                    "Boxes show the middle 50% of sizes and the median. "
+                    "Whiskers span the full range. P95 and P99 are the 95th and 99th percentiles."
+                ),
+                html.Div(
+                    chart(f"File size by format ({scale} scale)", fig),
+                    className="mb-3",
+                ),
+                html.Div(table(headers, values), className="file-sizes"),
+            ]
+        )
+    if national is not None:
+        section.append(
+            html.P(f"Nationwide GeoPackage (.zip) · {format_size(national)}")
+        )
+    return section
 
 
 def lineage_tables(lineage: dict) -> list:
@@ -502,6 +548,7 @@ def layout(directory: Path) -> html.Main:
                 "Buildings flagged as changed",
             ),
             *outputs(validation, index),
+            *file_sizes(directory, edition),
             html.H3("Attribute errors"),
             attribute_table(validation),
             html.H2("Geometric errors", id="geometry"),
