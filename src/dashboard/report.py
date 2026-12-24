@@ -104,27 +104,24 @@ def percentage(count: int, total: int) -> str:
 
 
 def geometry_rows(validation: pd.DataFrame) -> list[list]:
+    levels = {"Building": "building", "0 (footprint)": "footprint"}
+    for lod in LODS:
+        levels[lod] = f"buildingpart_lod{lod.replace('.', '')}"
+
     rows = []
     for key in ("cj", "obj"):
         totals = validation.filter(regex=f"^{key}_nr_").sum()
-        for level in ("Building", *LODS):
-            suffix = (
-                "building"
-                if level == "Building"
-                else f"buildingpart_lod{level.replace('.', '')}"
-            )
+        for level, suffix in levels.items():
+            checked = f"{key}_nr_checked_{suffix}"
+            if checked not in totals:
+                # OBJ has no footprints and older reports lack checked counts.
+                continue
+            total = int(totals[checked])
             invalid = int(totals[f"{key}_nr_invalid_{suffix}"])
-            total = int(totals[f"{key}_nr_{suffix.split('_')[0]}"])
             mismatch = "—"
-            if key == "cj" and level != "Building":
-                count = int(
-                    totals[f"cj_nr_mismatch_errors_lod{level.replace('.', '')}"]
-                )
-                mismatch = (
-                    f"{count:,} ({percentage(count, invalid)})"
-                    if invalid
-                    else f"{count:,}"
-                )
+            if key == "cj" and level in LODS:
+                column = f"cj_nr_mismatch_errors_lod{level.replace('.', '')}"
+                mismatch = f"{int(totals[column]):,}"
             rows.append(
                 [
                     FORMATS[key],
@@ -140,8 +137,10 @@ def geometry_rows(validation: pd.DataFrame) -> list[list]:
 
 def error_chart(validation: pd.DataFrame, key: str) -> go.Figure:
     fig = go.Figure()
-    for level in LODS:
+    for level in ("0", *LODS):
         column = f"{key}_errors_lod{level.replace('.', '')}"
+        if column not in validation:
+            continue
         counts = Counter(
             str(code)
             for value in validation[column].dropna()

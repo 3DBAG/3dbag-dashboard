@@ -383,6 +383,7 @@ def layout(directory: Path) -> html.Main:
     ]
     summary = summarize(table_path(directory, "reconstructed_features"))
     validation = read_table(directory, "validate_compressed_files")
+    geometry = geometry_rows(validation)
     index = (
         read_table(directory, "export_index")
         if any(
@@ -497,12 +498,13 @@ def layout(directory: Path) -> html.Main:
                 {
                     "has_geometry": "Any geometry (reported flag)",
                     "lod_0": "LoD 0",
+                    "any_3d": "Any 3D geometry",
                     "lod_12": "LoD 1.2",
                     "lod_13": "LoD 1.3",
                     "lod_22": "LoD 2.2",
                 },
                 "Geometry",
-                "Buildings with geometry",
+                "Buildings with this geometry",
             ),
             html.P(
                 "The reconstruction file, validation results and release metadata may cover different subsets. Unchecked tiles are excluded from validation totals."
@@ -552,19 +554,30 @@ def layout(directory: Path) -> html.Main:
             html.H3("Attribute errors"),
             attribute_table(validation),
             html.H2("Geometric errors", id="geometry"),
+            html.P(
+                "The Building row covers buildings with 3D geometry. In CityJSON, "
+                "a footprint error can also make the whole building invalid. "
+                "Each LoD row counts only geometries present at that level. "
+                "LoD 0 includes footprints of buildings without 3D geometry."
+            ),
             html.P(f"Invalid GeoPackage 2D geometries · {invalid_2d:,}")
             if invalid_2d > 0
             else None,
             table(
                 [
                     "Format",
-                    "Building or part LoD",
+                    "Building or geometry LoD",
                     "Checked",
                     "Invalid",
                     "Invalid share",
-                    "Mismatches among invalid parts",
+                    "Buildings with mismatched error codes",
                 ],
-                geometry_rows(validation),
+                geometry,
+            )
+            if geometry
+            else html.P(
+                "This release lacks separate counts for checked geometries. "
+                "Regenerate the validation report to show invalid shares."
             ),
             html.P(
                 [
@@ -586,7 +599,7 @@ def layout(directory: Path) -> html.Main:
                 [
                     html.Summary("Validation parameters"),
                     table(
-                        ["Parameter", "Tolerance", "Value"],
+                        ["Parameter", "Tolerance", "val3dity default"],
                         [
                             [
                                 html.A(
@@ -598,9 +611,10 @@ def layout(directory: Path) -> html.Main:
                                 value,
                             ]
                             for key, label, value in [
-                                ("planarity_d2p_tol", "Distance to plane", 0.0001),
-                                ("planarity_n_tol", "Normal deviation", 20),
-                                ("snap_tol", "Vertex snapping", 0.0001),
+                                ("planarity_d2p_tol", "Distance to plane", "0.01 m"),
+                                ("planarity_n_tol", "Normal deviation", "20°"),
+                                ("snap_tol", "Vertex snapping", "0.001 m"),
+                                ("overlap_tol", "Overlap", "Disabled (-1)"),
                             ]
                         ],
                     ),
