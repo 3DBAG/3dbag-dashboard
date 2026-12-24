@@ -48,17 +48,19 @@ def _coverage(
             WHERE identificatie IS NOT NULL
             GROUP BY identificatie
         )
-        SELECT count(*), count(*) FILTER (lod_12 OR lod_13 OR lod_22),
+        SELECT count(*), histogram(lod_12 OR lod_13 OR lod_22),
                count(*) FILTER (parents > 1), {counts}
         FROM buildings
     """).fetchall()[0]
-    total, modeled, duplicates, *values = row
+    total, coverage, duplicates, *values = row
+    modeled = Counter(coverage)
     if duplicates:
         raise ValueError("Multiple parent rows for the same BAG identifier")
     return (
         total,
-        modeled,
-        {name: Counter(value) for name, value in zip(flags, values, strict=True)},
+        modeled[True],
+        {name: Counter(value) for name, value in zip(flags, values, strict=True)}
+        | {"any_3d": modeled},
     )
 
 

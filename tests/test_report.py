@@ -12,6 +12,8 @@ from dashboard.report import (
     attribute_counts,
     attribute_errors,
     distribution,
+    error_chart,
+    geometry_rows,
     incomplete_lods,
     parse_field,
     percentage,
@@ -21,6 +23,32 @@ from dashboard.report import (
 
 
 class ReportTests(unittest.TestCase):
+    def test_geometry_rows_use_only_checked_geometries(self):
+        validation = pd.DataFrame(
+            {
+                "cj_nr_checked_footprint": [2, 3],
+                "cj_nr_invalid_footprint": [1, 0],
+                "cj_errors_lod0": ["[104]", "[]"],
+                "cj_nr_buildingpart": [10, 4],
+                "cj_nr_checked_buildingpart_lod12": [2, 1],
+                "cj_nr_invalid_buildingpart_lod12": [1, 0],
+                "cj_nr_mismatch_errors_lod12": [0, 0],
+                "obj_nr_checked_buildingpart_lod22": [0, None],
+                "obj_nr_invalid_buildingpart_lod22": [0, None],
+            }
+        )
+        self.assertEqual(
+            geometry_rows(validation),
+            [
+                ["CityJSON", "0 (footprint)", "5", "1", "20.00%", "—"],
+                ["CityJSON", "1.2", "3", "1", "33.33%", "0"],
+                ["OBJ", "2.2", "0", "0", "—", "—"],
+            ],
+        )
+        trace = error_chart(validation, "cj").data[0]
+        self.assertEqual((trace.name, list(trace.x)), ("LoD 0", ["104"]))
+        self.assertEqual(geometry_rows(validation[["cj_nr_buildingpart"]]), [])
+
     def test_building_parts_contribute_geometry_once(self):
         frame = pd.DataFrame(
             {
@@ -68,6 +96,7 @@ class ReportTests(unittest.TestCase):
             frame.to_parquet(path)
             result = summarize(path)
             self.assertEqual(result.flags["has_geometry"], {True: 2})
+            self.assertEqual(result.flags["any_3d"], {True: 1, False: 1})
             self.assertEqual(result.flags["lod_0"], {True: 2})
             self.assertEqual(result.flags["lod_12"], {True: 1, False: 1})
             self.assertEqual((result.total, result.modeled), (3, 1))
